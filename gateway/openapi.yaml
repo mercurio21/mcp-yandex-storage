@@ -1,0 +1,15 @@
+openapi: 3.0.0
+info:
+  title: mcp-yandex-storage
+  version: 1.0.0
+paths:
+  /mcp:
+    post:
+      operationId: mcp
+      x-yc-apigateway-integration:
+        type: cloud_functions
+        function_id: FUNCTION_ID
+        payload_format_version: '1.0'
+      responses:
+        '200':
+          description: ok

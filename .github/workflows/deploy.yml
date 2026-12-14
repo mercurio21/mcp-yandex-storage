@@ -1,0 +1,76 @@
+name: test & deploy
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: deploy-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm run check
+      - run: npm test
+      - run: npm run build
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist
+          path: dist/
+
+  deploy:
+    needs: test
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: dist
+          path: dist/
+      - name: Deploy function
+        id: fn
+        uses: yc-actions/yc-sls-function@v5
+        with:
+          yc-sa-json-credentials: ${{ secrets.YC_SA_JSON_CREDENTIALS }}
+          folder-id: ${{ vars.YC_FOLDER_ID }}
+          function-name: ${{ vars.YC_FUNCTION_NAME }}
+          runtime: nodejs22
+          entrypoint: index.handler
+          memory: 256Mb
+          execution-timeout: '60'
+          source-root: dist
+          include: |
+            .
+      - name: Render gateway spec
+        env:
+          FUNCTION_ID: ${{ steps.fn.outputs.function-id }}
+        run: |
+          sed -i "s/function_id: .*/function_id: ${FUNCTION_ID}/" gateway/openapi.yaml
+      - name: Deploy API Gateway
+        id: gw
+        uses: yc-actions/yc-api-gateway-deploy@v3
+        with:
+          yc-sa-json-credentials: ${{ secrets.YC_SA_JSON_CREDENTIALS }}
+          folder-id: ${{ vars.YC_FOLDER_ID }}
+          gateway-name: ${{ vars.YC_GATEWAY_NAME }}
+          spec-file: gateway/openapi.yaml
+      - name: Smoke test
+        env:
+          DOMAIN: ${{ steps.gw.outputs.domain }}
+        run: |
+          out=$(curl -sS -X POST "https://${DOMAIN}/mcp" \
+            -H 'content-type: application/json' -H 'accept: application/json, text/event-stream' \
+            -H 'Authorization: Bearer smoke' \
+            -d '{"jsonrpc":"2.0","id":1,"method":"tools/list"}')
+          echo "$out" | jq -e '.result.tools | length > 0'
