@@ -8,7 +8,7 @@ paths:
       operationId: mcp
       x-yc-apigateway-integration:
         type: cloud_functions
-        function_id: FUNCTION_ID
+        function_id: d4e6dgrfj7vs9155ugvq
         payload_format_version: '1.0'
       responses:
         '200':
